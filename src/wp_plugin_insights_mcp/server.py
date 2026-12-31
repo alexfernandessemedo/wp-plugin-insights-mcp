@@ -269,24 +269,51 @@ def html_to_text(text: str) -> str:
     return "\n".join(line for line in lines if line)
 
 
+def rating_fields(data: dict) -> dict:
+    """Return consistent rating fields from WordPress' sparse rating payload.
+
+    WordPress uses a zero rating for plugins without reviews and may omit
+    individual buckets.  Expose that as ``None`` and keep the breakdown in the
+    public five-to-one order so callers do not need to know the API quirks.
+    """
+    raw = data.get("ratings")
+    breakdown = {}
+    for stars in range(5, 0, -1):
+        value = raw.get(str(stars), 0) if isinstance(raw, dict) else 0
+        try:
+            breakdown[str(stars)] = int(value or 0)
+        except (TypeError, ValueError):
+            breakdown[str(stars)] = 0
+    total = sum(breakdown.values())
+    average = (
+        round(sum(int(stars) * count for stars, count in breakdown.items()) / total, 2)
+        if total
+        else None
+    )
+    return {
+        "rating_out_of_5": average,
+        "number_of_ratings": data.get("num_ratings") or (total or None),
+        "ratings_breakdown": breakdown,
+    }
+
+
 def summarise_plugin(data: dict) -> dict:
     """Keep only the useful fields from the API response."""
+    ratings = rating_fields(data)
     return {
         "name": strip_html(data.get("name", "")),
         "slug": data.get("slug"),
         "author": strip_html(data.get("author", "")),
         "current_version": data.get("version"),
         "active_installs_at_least": data.get("active_installs"),
-        "rating_out_of_5": round(data.get("rating", 0) / 20, 1),
-        "number_of_ratings": data.get("num_ratings"),
-        "ratings_breakdown": data.get("ratings"),
+        **ratings,
         "support_threads_recent": data.get("support_threads"),
         "support_threads_resolved_recent": data.get("support_threads_resolved"),
         "first_added": data.get("added"),
         "last_updated": data.get("last_updated"),
         "requires_wordpress": data.get("requires"),
         "tested_up_to_wordpress": data.get("tested"),
-        "requires_php": data.get("requires_php"),
+        "requires_php": data.get("requires_php") or None,
         "tags": list((data.get("tags") or {}).values()),
         "business_model": data.get("business_model") or None,
         "plugin_page": f"https://wordpress.org/plugins/{data.get('slug')}/",
@@ -551,8 +578,7 @@ def summarise_listing(
         "contributor_count": len(data.get("contributors") or {}),
         "homepage": data.get("homepage") or None,
         "active_installs_at_least": data.get("active_installs"),
-        "rating_out_of_5": round((data.get("rating") or 0) / 20, 1),
-        "number_of_ratings": data.get("num_ratings"),
+        **rating_fields(data),
         "support_threads_recent": threads,
         "support_threads_resolved_recent": resolved,
         "support_resolved_share": f"{resolved / threads:.0%}" if threads else None,
@@ -1001,8 +1027,7 @@ async def get_search_ranking(
                 "name": strip_html(plugin.get("name", "")),
                 "slug": plugin.get("slug"),
                 "active_installs_at_least": plugin.get("active_installs"),
-                "rating_out_of_5": round((plugin.get("rating") or 0) / 20, 1),
-                "number_of_ratings": plugin.get("num_ratings"),
+                **rating_fields(plugin),
                 "last_updated": plugin.get("last_updated"),
                 "tested_up_to_wordpress": plugin.get("tested"),
             }
@@ -1498,8 +1523,7 @@ async def search_plugins(
                     "slug": plugin.get("slug"),
                     "short_description": strip_html(plugin.get("short_description", "")),
                     "active_installs_at_least": plugin.get("active_installs"),
-                    "rating_out_of_5": round((plugin.get("rating") or 0) / 20, 1),
-                    "number_of_ratings": plugin.get("num_ratings"),
+                    **rating_fields(plugin),
                     "last_updated": plugin.get("last_updated"),
                     "tested_up_to_wordpress": plugin.get("tested"),
                     "tags": list((plugin.get("tags") or {}).values()),
